@@ -13,8 +13,7 @@ pub fn parse_file(
     compilation: *aro.Compilation,
     builtin_macros: aro.Source,
     file_path: []const u8,
-    collection: *main.CSymbolCollection,
-    config_tag: *const [fip.NAME_SIZE:0]u8,
+    symbols_out: *[]main.CSymbol,
 ) !void {
     var preproc = try aro.Preprocessor.init(compilation, .testing);
     defer preproc.deinit();
@@ -201,13 +200,7 @@ pub fn parse_file(
         symbol.sig.print(main.ID);
     }
 
-    collection.* = .{
-        .needed = false,
-        .errored = false,
-        .tag = @splat(0),
-        .symbols = try symbols.toOwnedSlice(allocator),
-    };
-    @memcpy(&collection.tag, config_tag);
+    symbols_out.* = try symbols.toOwnedSlice(allocator);
 }
 
 fn free_symbol(symbol: *main.CSymbol) void {

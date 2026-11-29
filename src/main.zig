@@ -7,17 +7,19 @@ const clap = @import("clap");
 
 const protocol = @import("protocol.zig");
 const parser = @import("parser.zig");
+const toml = @import("toml.zig");
 
 pub const MODULE_NAME = "fip-c";
 
 pub export var LOG_LEVEL: fip.LogLevel = if (builtin.optimize == .debug) .debug else .warn;
 
-/// fip_module_config_t
+/// One flat config per extern dependency (`flint/ext/<dep>.toml`)
 pub const ModuleConfig = struct {
-    tag: [fip.NAME_SIZE:0]u8 = @splat(0),
-    headers: [][]u8 = &.{},
-    command: [][]u8 = &.{},
-    output: [fip.PATH_SIZE:0]u8 = @splat(0),
+    headers: [][]u8 = undefined,
+    build: ?[][]u8 = null,
+    include: ?[][]u8 = null,
+    flags: ?[][]u8 = null,
+    artifacts: ?[][]u8 = null,
 };
 
 /// c_symbol_t
@@ -70,35 +72,31 @@ pub const CSymbol = struct {
     }
 };
 
-pub const CSymbolCollection = struct {
-    /// @var `needed`
-    /// @brief Whether this whole collection is needed, for example when the tag
-    /// is non-empty and we write `use Fip.tagname` in Flint then the whole
-    /// module is requested to be compiled. Or, if the tag is empty and a single
-    /// (or more) symbol(s) of that module are used then the whole module is
-    /// compiled and returned.
-    needed: bool = false,
-    /// @var `errored`
-    /// @brief Whether parsing of this collection's headers failed (for example
-    /// because a header file does not exist). An errored collection is never
-    /// reported as present to the master.
-    errored: bool = false,
-    tag: [fip.NAME_SIZE:0]u8 = @splat(0),
-    symbols: []CSymbol = &.{},
-};
-
 /// The ID of this interop module
 pub var ID: u32 = 0;
+/// The root directory of the extern dependency; this process' working directory
+pub var DEPENDENCY_ROOT: []const u8 = "";
+/// Absolute path to `flint/ext/<dep>.toml`
+pub var CONFIG_PATH: []const u8 = "";
 
-pub var configs: []ModuleConfig = &.{};
+/// The single flat config of this dependency
+pub var config: ModuleConfig = .{};
+/// All signatures parsed from the configured headers
+pub var symbols: []CSymbol = &.{};
+/// Whether parsing any header failed
+pub var parse_errored: bool = false;
 
 const parsers = .{
     .slave_id = clap.parsers.int(u32, 10),
+    .dependency_root = clap.parsers.string,
+    .config_path = clap.parsers.string,
 };
 const params = clap.parseParamsComptime(
-    \\-h, --help    Display this help and exit
-    \\-v, --version Display the version information and exit
-    \\<slave_id>    [required] The ID of this slave
+    \\-h, --help        Display this help and exit
+    \\-v, --version     Display the version information and exit
+    \\<slave_id>        [required] The ID of this slave
+    \\<dependency_root> [required] The root directory of the extern dependency
+    \\<config_path>     [required] Absolute path to 'flint/ext/<dep>.toml'
 );
 
 pub fn main(init: std.process.Init) !u8 {
@@ -116,9 +114,8 @@ pub fn main(init: std.process.Init) !u8 {
     var res = clap.parseEx(clap.Help, &params, parsers, &iter, .{
         .diagnostic = &diag,
         .allocator = init.gpa,
-        .terminating_positional = 0,
     }) catch {
-        std.log.err("Invalid <slave_id>: {s}", .{init.minimal.args.vector[1]});
+        std.log.err("Invalid command line arguments", .{});
         try printHelp(stderr);
         return 1;
     };
@@ -143,6 +140,34 @@ pub fn main(init: std.process.Init) !u8 {
         try printHelp(stderr);
         return 1;
     };
+    DEPENDENCY_ROOT = res.positionals[1] orelse {
+        std.log.err("Missing required argument <dependency_root>", .{});
+        try printHelp(stderr);
+        return 1;
+    };
+    CONFIG_PATH = res.positionals[2] orelse {
+        std.log.err("Missing required argument <config_path>", .{});
+        try printHelp(stderr);
+        return 1;
+    };
+
+    // FIP derives the log path from `config_path` and redirects stderr to it, so initialize before any other logging happens.
+    if (!fip.slave.init(ID, CONFIG_PATH.ptr)) {
+        std.log.err("Failed to initialize slave", .{});
+        return 1;
+    }
+    defer fip.slave.cleanup(ID);
+    fip.print(ID, .info, "Successfully initialized slave communication");
+
+    const config_ok = toml.parse(init.gpa) catch false;
+    defer toml.freeConfig(init.gpa);
+    const config_path_len: c_int = @intCast(CONFIG_PATH.len);
+    if (!config_ok) {
+        fip.print(ID, .@"error", "Failed to parse dependency config '%.*s'", config_path_len, CONFIG_PATH.ptr);
+        protocol.sendConnect(false);
+        return 1;
+    }
+    fip.print(ID, .info, "Parsed dependency config '%.*s' successfully", config_path_len, CONFIG_PATH.ptr);
 
     const cache_env_var = if (builtin.target.os.tag == .windows) "LOCALAPPDATA" else "XDG_CACHE_HOME";
     const cache_env_path: []const u8 = init.environ_map.get(cache_env_var) orelse {
@@ -209,6 +234,13 @@ pub fn main(init: std.process.Init) !u8 {
     defer toolchain.deinit();
     try toolchain.discover();
     try toolchain.defineSystemIncludes();
+
+    // Explicit include directories from the dependency config are used in addition to the automatically discovered target sysroot includes.
+    if (config.include) |include| {
+        for (include) |include_dir| {
+            try driver.includes.append(init.arena.allocator(), .{ .kind = .normal, .path = include_dir });
+        }
+    }
     try compilation.initSearchPath(driver.includes.items, false);
 
     if (builtin.os.tag == .windows) {
@@ -220,7 +252,7 @@ pub fn main(init: std.process.Init) !u8 {
 
 fn printHelp(writer: *std.Io.Writer) !void {
     try writer.writeAll(
-        \\Usage: fip-c <slave_id>
+        \\Usage: fip-c <slave_id> <dependency_root> <config_path>
         \\
     );
     try clap.help(writer, clap.Help, &params, .{
@@ -232,7 +264,7 @@ fn printHelp(writer: *std.Io.Writer) !void {
     });
     try writer.writeAll(
         \\
-        \\The 'fip-c' slave is only allowed to be executed by an master program as it communicates via stdin/stdout with
+        \\The 'fip-c' slave is only allowed to be executed by a master program as it communicates via stdin/stdout with
         \\the master. You should not execute this program manually, as it is essentially useless without a running master.
         \\
     );

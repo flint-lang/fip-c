@@ -14,6 +14,13 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
         .@"lib-mode" = .slave,
     });
+    const toml_dep = b.dependency("tomlc17", .{});
+    const toml_c = b.addTranslateC(.{
+        .target = target,
+        .optimize = optimize,
+        .root_source_file = toml_dep.path("src/tomlc17.h"),
+    });
+    const toml_module = toml_c.createModule();
     const clap_dep = b.dependency("clap", .{
         .target = target,
         .optimize = optimize,
@@ -79,7 +86,7 @@ pub fn build(b: *std.Build) !void {
         .{ .name = "defines", .module = defines.createModule() },
         .{ .name = "aro", .module = aro_dep.module("aro") },
         .{ .name = "fip", .module = fip_dep.module("fip") },
-        .{ .name = "toml", .module = fip_dep.module("toml") },
+        .{ .name = "toml", .module = toml_module },
         .{ .name = "clap", .module = clap_dep.module("clap") },
     };
 
@@ -94,6 +101,7 @@ pub fn build(b: *std.Build) !void {
         .use_llvm = true,
         .use_lld = true,
     });
+    exe.root_module.addCSourceFile(.{ .file = toml_dep.path("src/tomlc17.c") });
     b.installArtifact(exe);
 
     // Override so that fip headers are installed
@@ -112,5 +120,6 @@ pub fn build(b: *std.Build) !void {
         .use_llvm = true,
         .use_lld = true,
     });
+    mode_tests.root_module.addCSourceFile(.{ .file = toml_dep.path("src/tomlc17.c") });
     tests_step.dependOn(&b.addRunArtifact(mode_tests).step);
 }

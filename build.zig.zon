@@ -9,8 +9,12 @@
             .hash = "aro-0.0.0-JSD1QieDNwCxnCLH968EXw7cC_HFWpJ1Km0J6B_8gNzM",
         },
         .fip = .{
-            .url = "git+https://github.com/flint-lang/fip.git#306dc342e37258832bdc216c049cd3cdaa312245",
-            .hash = "fip-0.4.1-jXH3OV_oAgBzsf1MwFW1bfnemaM6u9wd3lgM5Fdpxxpo",
+            .url = "git+https://github.com/flint-lang/fip.git#ca9d6a5258f3957b1b7a9b3521719b437301c530",
+            .hash = "fip-0.4.1-jXH3OZaGAgA_c8lwvhkleeWKwY9cMaFxmDgESK5Vqm-O",
+        },
+        .tomlc17 = .{
+            .url = "https://github.com/cktan/tomlc17/archive/refs/tags/R250712.tar.gz",
+            .hash = "N-V-__8AAFeHAgBabNQUR0r3Nw2q1AtSvpwQVLt8ihh50mYO",
         },
         .clap = .{
             .url = "git+https://github.com/Hejsil/zig-clap#05faf3905e8548f5cc269a8836e154065e70128d",
