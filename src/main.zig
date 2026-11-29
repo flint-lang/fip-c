@@ -235,10 +235,52 @@ pub fn main(init: std.process.Init) !u8 {
     try toolchain.discover();
     try toolchain.defineSystemIncludes();
 
-    // Explicit include directories from the dependency config are used in addition to the automatically discovered target sysroot includes.
+    // Nix compilers recieve their system include dirs through NIX_CFLAGS_COMPILE
+    // aro does not read that variable, so translate its include-dir flags into aro search paths here
+    if (init.environ_map.get("NIX_CFLAGS_COMPILE")) |cflags| {
+        var tokens = std.mem.tokenizeAny(u8, cflags, " \t\r\n");
+        blk: while (tokens.next()) |token| {
+            var kind: aro.Compilation.Include.Kind = undefined;
+            var dir: ?[]const u8 = null;
+
+            if (std.mem.eql(u8, token, "-isystem")) {
+                kind = .system;
+                dir = tokens.next();
+            } else if (std.mem.startsWith(u8, token, "-isystem=")) {
+                kind = .system;
+                dir = token["-isystem=".len..];
+            } else if (std.mem.eql(u8, token, "-I")) {
+                kind = .normal;
+                dir = tokens.next();
+            } else if (std.mem.startsWith(u8, token, "-I")) {
+                kind = .normal;
+                dir = token[2..];
+            } else {
+                continue;
+            }
+
+            const include_dir: []const u8 = dir orelse
+                continue;
+            if (include_dir.len == 0) {
+                continue;
+            }
+            for (driver.includes.items) |existing| {
+                if (std.mem.eql(u8, existing.path, include_dir)) {
+                    continue :blk;
+                }
+            }
+            fip.print(ID, .debug, "Adding include dir from NIX_CFLAGS_COMPILE: %.*s", @as(c_int, @intCast(include_dir.len)), include_dir.ptr);
+            try driver.includes.append(init.gpa, .{
+                .kind = kind,
+                .path = include_dir,
+            });
+        }
+    }
+
+    // Explicit include directories from the dependency config are used in addition to the automatically discovered target sysroot includes
     if (config.include) |include| {
         for (include) |include_dir| {
-            try driver.includes.append(init.arena.allocator(), .{ .kind = .normal, .path = include_dir });
+            try driver.includes.append(init.gpa, .{ .kind = .normal, .path = include_dir });
         }
     }
     try compilation.initSearchPath(driver.includes.items, false);
