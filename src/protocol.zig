@@ -91,7 +91,7 @@ fn parseHeaders(io: std.Io, allocator: std.mem.Allocator, compilation: *aro.Comp
         parser.parse_file(allocator, ast_file_stream, compilation, builtin_macros, header, &main.symbols) catch |err| {
             fip.print(main.ID, .@"error", "Parsing header '%.*s' failed: %s", header_len, header.ptr, @errorName(err).ptr);
             main.parse_errored = true;
-            return err;
+            break;
         };
         try ast_file_stream.print("===== END OF FILE '{s}' =====\n", .{header});
     }
