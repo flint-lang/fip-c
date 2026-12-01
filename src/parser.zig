@@ -543,16 +543,10 @@ fn get_type(
         },
 
         .@"struct" => |rec| blk: {
-            var out_struct = fip.Type.Struct{};
-
-            // Copy struct name
             const sname = rec.name.lookup(compilation);
-            @memcpy(out_struct.name[0..@min(sname.len, 127)], sname);
-            if (sname.len < 127) {
-                out_struct.name[sname.len] = '\x00';
-            }
 
-            // Check for recursion before expanding fields
+            // Only preserve names which have a corresponding emitted symbol. Anonymous structs and structs coming from files we do not
+            // emit symbols for must stay structural, otherwise aro's generated name would leak into the Flint bindings.
             if (get_named_type(symbols, sname)) |named| {
                 break :blk .{
                     .is_mutable = !qt_in.@"const",
@@ -561,6 +555,17 @@ fn get_type(
                 };
             }
 
+            // An incomplete record has no Flint representation except `opaque`. This covers pointer targets which were only
+            // forward-declared in an included header.
+            if (rec.fields.len == 0) {
+                break :blk .{
+                    .is_mutable = !qt_in.@"const",
+                    .tag = .primitive,
+                    .u = .{ .primitive = .void },
+                };
+            }
+
+            var out_struct = fip.Type.Struct{};
             out_struct.field_count = @intCast(rec.fields.len);
             const fields: []fip.Type =
                 if (rec.fields.len > 0)

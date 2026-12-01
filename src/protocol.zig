@@ -101,6 +101,9 @@ fn parseHeaders(io: std.Io, allocator: std.mem.Allocator, compilation: *aro.Comp
 fn handleBindingsRequest() void {
     fip.print(main.ID, .info, "Bindings request received, sending %u signatures", @as(c_uint, @intCast(main.symbols.len)));
     for (main.symbols) |*symbol| {
+        if (symbol.get_name() == null) {
+            continue;
+        }
         var response: fip.Message = .{
             .tag = .bindings_response,
             .u = .{
